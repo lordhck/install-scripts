@@ -4,6 +4,9 @@ set -Eeuo pipefail
 
 source "$(dirname "$(readlink -f "$0")")/common.sh"
 
+MIRROR="${MIRROR:-https://pkgs.lordhck.com/x86_64}"
+KEY="$(dirname "$(readlink -f "$0")")/keys/corepkgs.pub"
+
 build_filesystem() {
     local dir
 
@@ -40,10 +43,37 @@ build_symlinks() {
     ok
 }
 
+check_sig() {
+    openssl pkeyutl -verify -rawin -pubin -inkey "$KEY" \
+        -in "$1" -sigfile "$1.sig" >/dev/null 2>&1
+}
+
+download() {
+    local out
+
+    out="$(wget -q -O "$2" "$1" 2>&1 && wget -q -O "$2.sig" "$1.sig" 2>&1)" \
+        || die "failed to download $1" "$out"
+}
+
 if [[ $# -ne 1 ]]; then
     echo "usage: corefs <root>" >&2
     exit 1
 fi
+
+fetch_index() {
+    status "Reading package index"
+
+    command -v wget >/dev/null || die "wget not found"
+    command -v openssl >/dev/null || die "openssl not found"
+    [[ -f "$KEY" ]] || die "missing signing key '${KEY#"$PWD"/}'"
+
+    mkd "$CACHE"
+
+    download "$MIRROR/INDEX" "$CACHE/INDEX"
+    check_sig "$CACHE/INDEX" || die "INDEX: bad signature"
+
+    ok
+}
 
 ROOT="$1"
 [[ -n "$ROOT" && "$ROOT" != "/" ]] || die "invalid rootfs path"
@@ -52,9 +82,12 @@ mkdir -p "$ROOT" || die "failed to create rootfs"
 ROOT="$(cd "$ROOT" && pwd -P)"
 [[ "$ROOT" != "/" ]] || die "invalid rootfs path"
 
+CACHE="$ROOT/var/cache/core"
+
 msg "Creating rootfs skeleton"
 
 build_filesystem
 build_symlinks
+fetch_index
 
 msg "Done in ${SECONDS}s"
