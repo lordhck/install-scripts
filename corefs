@@ -68,10 +68,13 @@ download() {
         || die "failed to download $1" "$out"
 }
 
-if [[ $# -ne 1 ]]; then
-    echo "usage: corefs <root>" >&2
+if [[ $# -ne 3 || "$1" != install ]]; then
+    echo "usage: corefs install <profile> <root>" >&2
     exit 1
 fi
+
+# Only base until profiles are back.
+[[ "$2" == base ]] || die "unknown profile '$2'"
 
 fetch_index() {
     status "Reading package index"
@@ -115,18 +118,31 @@ resolve_packages() {
     ok "${#INSTALL[@]} packages"
 }
 
-install_packages() {
-    local line name version file sum out
+download_packages() {
+    local line file sum out i=0
+
+    status "Downloading packages"
 
     for line in "${INSTALL[@]}"; do
-        IFS='|' read -r name version file _ sum _ <<< "$line"
-        status "Installing $name $version"
+        IFS='|' read -r _ _ file _ sum _ <<< "$line"
+        progress $((++i)) "${#INSTALL[@]}"
 
         out="$(wget -q -O "$CACHE/$file" "$MIRROR/$file" 2>&1)" \
             || die "failed to download $file" "$out"
 
         [[ "$(sha256sum "$CACHE/$file" | cut -d' ' -f1)" == "$sum" ]] \
             || die "$file: checksum does not match INDEX"
+    done
+
+    ok "$i/${#INSTALL[@]}"
+}
+
+install_packages() {
+    local line name version file out
+
+    for line in "${INSTALL[@]}"; do
+        IFS='|' read -r name version file _ <<< "$line"
+        status "Installing $name $version"
 
         out="$(tar -xJf "$CACHE/$file" -C "$ROOT" \
             --numeric-owner \
@@ -138,7 +154,7 @@ install_packages() {
     done
 }
 
-ROOT="$1"
+ROOT="$3"
 [[ -n "$ROOT" && "$ROOT" != "/" ]] || die "invalid rootfs path"
 
 mkdir -p "$ROOT" || die "failed to create rootfs"
@@ -153,6 +169,7 @@ build_filesystem
 build_symlinks
 fetch_index
 resolve_packages
+download_packages
 install_packages
 
 msg "Done in ${SECONDS}s"

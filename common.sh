@@ -15,6 +15,11 @@ status() {
     return 0
 }
 
+progress() {
+    [[ -n "$CR" ]] && printf '%s[    ] %s (%s/%s)' "$CR" "$STEP" "$1" "$2"
+    return 0
+}
+
 ok() {
     printf '%s[%s OK %s] %s' "$CR" "$GREEN" "$RESET" "$STEP"
     [[ -n "${1:-}" ]] && printf ' %s(%s)%s' "$DIM" "$1" "$RESET"
