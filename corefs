@@ -7,6 +7,19 @@ source "$(dirname "$(readlink -f "$0")")/common.sh"
 MIRROR="${MIRROR:-https://pkgs.lordhck.com/x86_64}"
 KEY="$(dirname "$(readlink -f "$0")")/keys/corepkgs.pub"
 
+# Temporary, until profiles are back.
+PACKAGES=(
+    base
+    install-scripts
+    setup-scripts
+    busybox
+    busybox-static
+    bash
+    busybox-suid
+    tzdata
+    kbd-bkeymaps
+)
+
 build_filesystem() {
     local dir
 
@@ -75,6 +88,56 @@ fetch_index() {
     ok
 }
 
+resolve_packages() {
+    local -a queue=("${PACKAGES[@]}") deps=()
+    local -A seen=()
+    local name line
+
+    status "Resolving dependencies"
+
+    INSTALL=()
+
+    while ((${#queue[@]})); do
+        name="${queue[0]}"
+        queue=("${queue[@]:1}")
+        [[ -n "${seen[$name]:-}" ]] && continue
+        seen[$name]=1
+
+        line="$(awk -F'|' -v n="$name" '$1 == n' "$CACHE/INDEX")"
+        [[ -n "$line" ]] || die "package '$name' not found in INDEX"
+        INSTALL+=("$line")
+
+        IFS='|' read -r _ _ _ _ _ line _ <<< "$line"
+        read -ra deps <<< "$line"
+        queue+=("${deps[@]}")
+    done
+
+    ok "${#INSTALL[@]} packages"
+}
+
+install_packages() {
+    local line name version file sum out
+
+    for line in "${INSTALL[@]}"; do
+        IFS='|' read -r name version file _ sum _ <<< "$line"
+        status "Installing $name $version"
+
+        out="$(wget -q -O "$CACHE/$file" "$MIRROR/$file" 2>&1)" \
+            || die "failed to download $file" "$out"
+
+        [[ "$(sha256sum "$CACHE/$file" | cut -d' ' -f1)" == "$sum" ]] \
+            || die "$file: checksum does not match INDEX"
+
+        out="$(tar -xJf "$CACHE/$file" -C "$ROOT" \
+            --numeric-owner \
+            --keep-directory-symlink \
+            --exclude=.PKGINFO 2>&1)" \
+            || die "failed to extract $file" "$out"
+
+        ok
+    done
+}
+
 ROOT="$1"
 [[ -n "$ROOT" && "$ROOT" != "/" ]] || die "invalid rootfs path"
 
@@ -89,5 +152,7 @@ msg "Creating rootfs skeleton"
 build_filesystem
 build_symlinks
 fetch_index
+resolve_packages
+install_packages
 
 msg "Done in ${SECONDS}s"
