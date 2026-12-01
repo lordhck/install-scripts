@@ -73,6 +73,8 @@ if [[ $# -ne 3 || "$1" != install ]]; then
     exit 1
 fi
 
+[[ $EUID -eq 0 ]] || die "must be run as root"
+
 # Only base until profiles are back.
 [[ "$2" == base ]] || die "unknown profile '$2'"
 
@@ -154,6 +156,69 @@ install_packages() {
     done
 }
 
+# Alpine creates the applet links in busybox's post-install script,
+# which packages don't run here.
+install_bb_applets() {
+    local -a applets=()
+    local applet dir target out
+
+    status "Installing busybox applets"
+
+    [[ -x "$ROOT/usr/bin/busybox" ]] || die "busybox binary not found"
+
+    mapfile -t applets < <(chroot "$ROOT" /usr/bin/busybox --list-full)
+    ((${#applets[@]})) || die "busybox reported no applets"
+
+    for applet in "${applets[@]}"; do
+        case "$applet" in
+            bin/*|usr/bin/*)   dir=usr/bin  target=busybox ;;
+            sbin/*|usr/sbin/*) dir=usr/sbin target=../bin/busybox ;;
+            *) die "unknown applet path '$applet'" ;;
+        esac
+
+        applet="${applet##*/}"
+        # Real programs, like bash, win over applets.
+        [[ -e "$ROOT/$dir/$applet" || -L "$ROOT/$dir/$applet" ]] && continue
+
+        lns "$target" "$ROOT/$dir/$applet"
+    done
+
+    # su, passwd and friends need root, so they go through the setuid
+    # bbsuid. Alpine does this in a trigger.
+    out="$(chroot "$ROOT" /usr/bin/bbsuid --install 2>&1)" \
+        || die "failed to install setuid applets" "$out"
+
+    ok "${#applets[@]} applets"
+}
+
+# scanelf only reads ELF headers, so nothing from the rootfs runs on
+# the host. bin, sbin and lib are symlinks into usr.
+verify_elf() {
+    local -a libs missing=()
+    local file interp needed lib
+
+    status "Checking ELF dependencies"
+
+    command -v scanelf >/dev/null || die "scanelf not found"
+
+    while IFS=';' read -r file interp needed; do
+        file="${file#"$ROOT"}"
+
+        if [[ -n "$interp" && ! -e "$ROOT$interp" ]]; then
+            missing+=("$file: missing interpreter $interp")
+        fi
+
+        IFS=',' read -ra libs <<< "$needed"
+        for lib in "${libs[@]}"; do
+            [[ -e "$ROOT/usr/lib/$lib" ]] || missing+=("$file: missing $lib")
+        done
+    done < <(scanelf -RBF '%F;%i;%n' "$ROOT/usr")
+
+    ((${#missing[@]} == 0)) || die "${missing[@]}"
+
+    ok
+}
+
 ROOT="$3"
 [[ -n "$ROOT" && "$ROOT" != "/" ]] || die "invalid rootfs path"
 
@@ -171,5 +236,7 @@ fetch_index
 resolve_packages
 download_packages
 install_packages
+install_bb_applets
+verify_elf
 
 msg "Done in ${SECONDS}s"
