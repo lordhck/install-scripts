@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+source "$(dirname "$(readlink -f "$0")")/common.sh"
+#source /usr/lib/install-scripts/common.sh
+
+if [[ $# -ne 1 ]]; then
+    echo "usage: corefs <root>" >&2
+    exit 1
+fi
+
+ROOT="$1"
+[[ -n "$ROOT" && "$ROOT" != "/" ]] || die "invalid rootfs path"
+
+mkdir -p "$ROOT" || die "failed to create rootfs"
+ROOT="$(cd "$ROOT" && pwd -P)"
+[[ "$ROOT" != "/" ]] || die "invalid rootfs path"
+
+msg "Creating rootfs skeleton"
+
+msg "Done in ${SECONDS}s"
