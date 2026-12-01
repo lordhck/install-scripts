@@ -219,6 +219,36 @@ verify_elf() {
     ok
 }
 
+verify_rootfs() {
+    local -a missing=()
+    local file path
+
+    status "Checking root filesystem"
+
+    for file in usr/bin/busybox usr/bin/bash usr/bin/sh \
+                lib/ld-musl-x86_64.so.1 etc/os-release etc/passwd; do
+        path="$ROOT/$file"
+        # An absolute link like sh -> /bin/busybox points into ROOT, not the host.
+        [[ -L "$path" && "$(readlink "$path")" == /* ]] && path="$ROOT$(readlink "$path")"
+        [[ -e "$path" ]] || missing+=("missing /$file")
+    done
+
+    ((${#missing[@]} == 0)) || die "${missing[@]}"
+
+    ok
+}
+
+start_log() {
+    LOG="$ROOT/var/log/core/install.log"
+
+    mkd "${LOG%/*}"
+    : > "$LOG" || die "failed to create '$LOG'"
+
+    log "corefs install $PROFILE $ROOT"
+    log "mirror: $MIRROR"
+    log "packages: ${PACKAGES[*]}"
+}
+
 ROOT="$3"
 [[ -n "$ROOT" && "$ROOT" != "/" ]] || die "invalid rootfs path"
 
@@ -226,7 +256,17 @@ mkdir -p "$ROOT" || die "failed to create rootfs"
 ROOT="$(cd "$ROOT" && pwd -P)"
 [[ "$ROOT" != "/" ]] || die "invalid rootfs path"
 
+# An open core-chroot leaves host dirs mounted here.
+for dir in dev proc sys run; do
+    if mountpoint -q "$ROOT/$dir"; then
+        die "/$dir is mounted, exit the chroot first"
+    fi
+done
+
 CACHE="$ROOT/var/cache/core"
+PROFILE="$2"
+
+start_log
 
 msg "Creating rootfs skeleton"
 
@@ -238,5 +278,6 @@ download_packages
 install_packages
 install_bb_applets
 verify_elf
+verify_rootfs
 
 msg "Done in ${SECONDS}s"
