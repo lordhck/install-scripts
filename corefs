@@ -3,7 +3,27 @@
 set -Eeuo pipefail
 
 source "$(dirname "$(readlink -f "$0")")/common.sh"
-#source /usr/lib/install-scripts/common.sh
+
+build_filesystem() {
+    local dir
+
+    status "Creating filesystem"
+
+    mkd "$ROOT/etc"
+
+    for dir in boot dev home mnt opt proc run srv sys \
+               usr/{bin,include,lib,libexec,sbin,share} \
+               var/{cache,lib,log,spool}; do
+        mkd "$ROOT/$dir"
+    done
+
+    mkd "$ROOT/root"    700
+    mkd "$ROOT/tmp"     1777
+    mkd "$ROOT/var/tmp" 1777
+    mkd "$ROOT/run/lock"
+
+    ok
+}
 
 if [[ $# -ne 1 ]]; then
     echo "usage: corefs <root>" >&2
@@ -18,5 +38,7 @@ ROOT="$(cd "$ROOT" && pwd -P)"
 [[ "$ROOT" != "/" ]] || die "invalid rootfs path"
 
 msg "Creating rootfs skeleton"
+
+build_filesystem
 
 msg "Done in ${SECONDS}s"
