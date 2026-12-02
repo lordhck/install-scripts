@@ -6,19 +6,7 @@ source "$(dirname "$(readlink -f "$0")")/common.sh"
 
 MIRROR="${MIRROR:-https://pkgs.lordhck.com/x86_64}"
 KEY="$(dirname "$(readlink -f "$0")")/keys/corepkgs.pub"
-
-# Temporary, until profiles are back.
-PACKAGES=(
-    base
-    install-scripts
-    setup-scripts
-    busybox
-    busybox-static
-    bash
-    busybox-suid
-    tzdata
-    kbd-bkeymaps
-)
+PROFILES="$(dirname "$(readlink -f "$0")")/profiles"
 
 build_filesystem() {
     local dir
@@ -37,6 +25,11 @@ build_filesystem() {
     mkd "$ROOT/tmp"     1777
     mkd "$ROOT/var/tmp" 1777
     mkd "$ROOT/run/lock"
+
+    # init needs a console before devtmpfs is mounted.
+    if [[ ! -e "$ROOT/dev/console" ]]; then
+        mknod -m 600 "$ROOT/dev/console" c 5 1 || die "failed to create /dev/console"
+    fi
 
     ok
 }
@@ -75,8 +68,11 @@ fi
 
 [[ $EUID -eq 0 ]] || die "must be run as root"
 
-# Only base until profiles are back.
-[[ "$2" == base ]] || die "unknown profile '$2'"
+PROFILE="$2"
+[[ "$PROFILE" != */* && -f "$PROFILES/$PROFILE" ]] || die "unknown profile '$PROFILE'"
+
+mapfile -t PACKAGES < <(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' "$PROFILES/$PROFILE")
+((${#PACKAGES[@]})) || die "profile '$PROFILE' has no packages"
 
 fetch_index() {
     status "Reading package index"
@@ -238,6 +234,15 @@ verify_rootfs() {
     ok
 }
 
+# Only the packages go; INDEX stays for the package manager.
+clean_cache() {
+    status "Cleaning up cache"
+
+    rm -f "$CACHE"/*.tar.xz || die "failed to clean '$CACHE'"
+
+    ok
+}
+
 start_log() {
     LOG="$ROOT/var/log/core/install.log"
 
@@ -264,7 +269,6 @@ for dir in dev proc sys run; do
 done
 
 CACHE="$ROOT/var/cache/core"
-PROFILE="$2"
 
 start_log
 
@@ -279,5 +283,6 @@ install_packages
 install_bb_applets
 verify_elf
 verify_rootfs
+clean_cache
 
 msg "Done in ${SECONDS}s"
