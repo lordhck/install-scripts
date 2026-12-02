@@ -4,9 +4,8 @@ set -Eeuo pipefail
 
 source "$(dirname "$(readlink -f "$0")")/common.sh"
 
-MIRROR="${MIRROR:-https://pkgs.corelinux.dev/x86_64}"
+MIRROR="${MIRROR:-https://pkgs.corelinux.dev/core}"
 KEY=/etc/core/keyrings/core.asc
-PROFILES="$(dirname "$(readlink -f "$0")")/profiles"
 
 build_filesystem() {
     local dir
@@ -81,10 +80,9 @@ fi
 [[ $EUID -eq 0 ]] || die "must be run as root"
 
 PROFILE="$2"
-[[ "$PROFILE" != */* && -f "$PROFILES/$PROFILE" ]] || die "unknown profile '$PROFILE'"
 
-mapfile -t PACKAGES < <(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' "$PROFILES/$PROFILE")
-((${#PACKAGES[@]})) || die "profile '$PROFILE' has no packages"
+# A profile is a package in the repo; its depends are the system.
+PACKAGES=("$PROFILE-package")
 
 fetch_index() {
     status "Reading package index"
