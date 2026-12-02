@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+source "$(dirname "$(readlink -f "$0")")/common.sh"
+
+if [[ $# -ne 1 ]]; then
+    echo "usage: core-chroot <root>" >&2
+    exit 1
+fi
+
+[[ $EUID -eq 0 ]] || die "must be run as root"
+
+[[ -d "$1" ]] || die "rootfs not found: $1"
+ROOT="$(cd "$1" && pwd -P)"
+[[ "$ROOT" != "/" ]] || die "invalid rootfs path"
+
+grep -qx 'ID=core' "$ROOT/etc/os-release" 2>/dev/null || die "$ROOT is not a Core rootfs"
+[[ -x "$ROOT/usr/bin/bash" ]] || die "bash not found in $ROOT"
+
+msg "Entering Core chroot"
