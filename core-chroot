@@ -59,6 +59,42 @@ mount_system() {
     ok "${#MOUNTED[@]} mounts"
 }
 
+# The host's DNS setup, so the network works inside.
+bind_resolv() {
+    local src
+
+    status "Binding resolv.conf"
+
+    src="$(readlink -f /etc/resolv.conf)"
+    [[ -f "$src" ]] || die "host resolv.conf not found"
+
+    # A bind follows symlinks, and this one could point into the host.
+    [[ ! -L "$ROOT/etc/resolv.conf" ]] || die "/etc/resolv.conf in the rootfs is a symlink"
+    [[ -e "$ROOT/etc/resolv.conf" ]] || install -m 644 /dev/null "$ROOT/etc/resolv.conf"
+
+    mount_dir --bind "$src" "$ROOT/etc/resolv.conf"
+
+    ok
+}
+
+# Not a login shell: that would read /etc/profile again and drop the
+# (chroot) prompt. The hostname comes from the rootfs, since \h would
+# show the host's.
+enter_shell() {
+    local chroot
+
+    # env -i clears PATH, and chroot often lives in /usr/sbin.
+    chroot="$(command -v chroot)" || die "chroot not found"
+
+    # shellcheck disable=SC2016  # expanded inside the chroot, not here
+    env -i HOME=/root TERM="${TERM:-linux}" "$chroot" "$ROOT" /usr/bin/bash -c '
+        . /etc/profile
+        cd
+        export PS1="(chroot) \u@$(cat /etc/hostname 2>/dev/null || echo core):\w# "
+        exec /usr/bin/bash -i
+    ' || true
+}
+
 if [[ $# -ne 1 ]]; then
     echo "usage: core-chroot <root>" >&2
     exit 1
@@ -81,3 +117,7 @@ trap 'exit 143' TERM
 msg "Entering Core chroot"
 
 mount_system
+bind_resolv
+enter_shell
+
+msg "Left Core chroot"
