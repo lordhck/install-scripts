@@ -4,7 +4,7 @@ set -Eeuo pipefail
 
 source "$(dirname "$(readlink -f "$0")")/common.sh"
 
-MIRROR="${MIRROR:-https://pkgs.lordhck.com/x86_64}"
+MIRROR="${MIRROR:-https://pkgs.corelinux.dev/x86_64}"
 KEY=/etc/core/keyrings/core.asc
 PROFILES="$(dirname "$(readlink -f "$0")")/profiles"
 
