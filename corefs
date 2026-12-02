@@ -5,7 +5,7 @@ set -Eeuo pipefail
 source "$(dirname "$(readlink -f "$0")")/common.sh"
 
 MIRROR="${MIRROR:-https://pkgs.lordhck.com/x86_64}"
-KEY="$(dirname "$(readlink -f "$0")")/keys/corepkgs.pub"
+KEY=/etc/core/keyrings/core.asc
 PROFILES="$(dirname "$(readlink -f "$0")")/profiles"
 
 build_filesystem() {
@@ -51,9 +51,17 @@ build_symlinks() {
     ok
 }
 
+# gpgv can't read an armored .asc keyring, so it gets a binary copy.
 check_sig() {
-    openssl pkeyutl -verify -rawin -pubin -inkey "$KEY" \
-        -in "$1" -sigfile "$1.sig" >/dev/null 2>&1
+    local keyring status=0
+
+    keyring="$(mktemp)"
+    gpg --dearmor < "$KEY" > "$keyring" 2>/dev/null \
+        && gpgv --keyring "$keyring" "$1.sig" "$1" >/dev/null 2>&1 \
+        || status=1
+    rm -f "$keyring"
+
+    return "$status"
 }
 
 download() {
@@ -82,9 +90,11 @@ fetch_index() {
     status "Reading package index"
 
     command -v wget >/dev/null || die "wget not found"
-    command -v openssl >/dev/null || die "openssl not found"
+    command -v gpg >/dev/null || die "gpg not found"
+    command -v gpgv >/dev/null || die "gpgv not found"
     command -v make >/dev/null || die "make not found"
-    [[ -f "$KEY" ]] || die "missing signing key '${KEY#"$PWD"/}'"
+    [[ -f "$KEY" ]] || die "missing signing key $KEY" \
+        "get it from https://corelinux.dev/pgp"
 
     mkd "$CACHE"
 
