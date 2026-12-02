@@ -16,7 +16,7 @@ build_filesystem() {
     mkd "$ROOT/etc"
 
     for dir in boot dev home mnt opt proc run srv sys \
-               usr/{bin,include,lib,libexec,sbin,share} \
+               usr/{bin,include,lib,libexec,share} \
                var/{cache,lib,log,spool}; do
         mkd "$ROOT/$dir"
     done
@@ -37,9 +37,11 @@ build_filesystem() {
 build_symlinks() {
     status "Creating symlinks"
 
-    lns usr/bin  "$ROOT/bin"
-    lns usr/sbin "$ROOT/sbin"
-    lns usr/lib  "$ROOT/lib"
+    # Core has no separate sbin; everything lives in usr/bin.
+    lns usr/bin "$ROOT/bin"
+    lns usr/bin "$ROOT/sbin"
+    lns usr/lib "$ROOT/lib"
+    lns bin     "$ROOT/usr/sbin"
 
     lns ../run      "$ROOT/var/run"
     lns ../run/lock "$ROOT/var/lock"
@@ -158,7 +160,7 @@ install_packages() {
 # which packages don't run here.
 install_bb_applets() {
     local -a applets=()
-    local applet dir target out
+    local applet out
 
     status "Installing busybox applets"
 
@@ -169,16 +171,15 @@ install_bb_applets() {
 
     for applet in "${applets[@]}"; do
         case "$applet" in
-            bin/*|usr/bin/*)   dir=usr/bin  target=busybox ;;
-            sbin/*|usr/sbin/*) dir=usr/sbin target=../bin/busybox ;;
+            bin/*|sbin/*|usr/bin/*|usr/sbin/*) ;;
             *) die "unknown applet path '$applet'" ;;
         esac
 
         applet="${applet##*/}"
         # Real programs, like bash, win over applets.
-        [[ -e "$ROOT/$dir/$applet" || -L "$ROOT/$dir/$applet" ]] && continue
+        [[ -e "$ROOT/usr/bin/$applet" || -L "$ROOT/usr/bin/$applet" ]] && continue
 
-        lns "$target" "$ROOT/$dir/$applet"
+        lns busybox "$ROOT/usr/bin/$applet"
     done
 
     # su, passwd and friends need root, so they go through the setuid
@@ -190,7 +191,7 @@ install_bb_applets() {
 }
 
 # scanelf only reads ELF headers, so nothing from the rootfs runs on
-# the host. bin, sbin and lib are symlinks into usr.
+# the host. bin, sbin, lib and usr/sbin are symlinks.
 verify_elf() {
     local -a libs missing=()
     local file interp needed lib
