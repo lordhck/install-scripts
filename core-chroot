@@ -4,6 +4,61 @@ set -Eeuo pipefail
 
 source "$(dirname "$(readlink -f "$0")")/common.sh"
 
+MOUNTED=()
+
+# Newest first, so cleanup undoes them in reverse.
+mount_dir() {
+    mount "$@" || die "failed to mount ${*: -1}"
+    MOUNTED=("${*: -1}" "${MOUNTED[@]}")
+}
+
+# BusyBox umount has no -R, so unmount everything at or below each of
+# our mounts, deepest first. /proc/mounts writes spaces as \040; the
+# path goes through ENVIRON because awk -v would decode it.
+# Desktop services briefly open new mounts, so a busy one is detached
+# lazily; either way it's gone from the rootfs.
+cleanup() {
+    local target mnt
+
+    for target in "${MOUNTED[@]}"; do
+        T="${target// /\\040}" awk '
+            $2 == ENVIRON["T"] || index($2, ENVIRON["T"] "/") == 1 { print $2 }
+        ' /proc/mounts | sort -r | while read -r mnt; do
+            mnt="$(printf '%b' "$mnt")"
+            umount "$mnt" 2>/dev/null || umount -l "$mnt" \
+                || echo "core-chroot: failed to unmount $mnt" >&2
+        done
+    done
+}
+
+mount_system() {
+    local dir
+
+    status "Mounting system directories"
+
+    for dir in dev proc sys run; do
+        [[ -d "$ROOT/$dir" ]] || die "missing /$dir"
+        if mountpoint -q "$ROOT/$dir"; then
+            die "/$dir is already mounted, is another chroot open?"
+        fi
+    done
+
+    # rslave: unmounting our copies must never reach the host's mounts.
+    mount_dir --rbind /dev "$ROOT/dev"
+    mount --make-rslave "$ROOT/dev"
+
+    mount_dir -t proc proc "$ROOT/proc"
+
+    # A fresh sysfs, not --rbind: the host's cgroup and efivars
+    # sub-mounts often refuse to unmount.
+    mount_dir -t sysfs sysfs "$ROOT/sys"
+
+    mount_dir --rbind /run "$ROOT/run"
+    mount --make-rslave "$ROOT/run"
+
+    ok "${#MOUNTED[@]} mounts"
+}
+
 if [[ $# -ne 1 ]]; then
     echo "usage: core-chroot <root>" >&2
     exit 1
@@ -18,4 +73,11 @@ ROOT="$(cd "$1" && pwd -P)"
 grep -qx 'ID=core' "$ROOT/etc/os-release" 2>/dev/null || die "$ROOT is not a Core rootfs"
 [[ -x "$ROOT/usr/bin/bash" ]] || die "bash not found in $ROOT"
 
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 msg "Entering Core chroot"
+
+mount_system
