@@ -83,6 +83,7 @@ fetch_index() {
 
     command -v wget >/dev/null || die "wget not found"
     command -v openssl >/dev/null || die "openssl not found"
+    command -v make >/dev/null || die "make not found"
     [[ -f "$KEY" ]] || die "missing signing key '${KEY#"$PWD"/}'"
 
     mkd "$CACHE"
@@ -139,19 +140,24 @@ download_packages() {
     ok "$i/${#INSTALL[@]}"
 }
 
+# A package is its source folder (pkg.toml, Makefile, files); its
+# Makefile puts the files in place.
 install_packages() {
-    local line name version file out
+    local line name version file out build
 
     for line in "${INSTALL[@]}"; do
         IFS='|' read -r name version file _ <<< "$line"
         status "Installing $name $version"
 
-        out="$(tar -xJf "$CACHE/$file" -C "$ROOT" \
-            --numeric-owner \
-            --keep-directory-symlink \
-            --exclude=.PKGINFO 2>&1)" \
-            || die "failed to extract $file" "$out"
+        build="$(mktemp -d)"
 
+        out="$(tar -xJf "$CACHE/$file" -C "$build" 2>&1)" \
+            || { rm -rf "$build"; die "failed to extract $file" "$out"; }
+
+        out="$(make -C "$build" install DESTDIR="$ROOT" 2>&1)" \
+            || { rm -rf "$build"; die "make install failed for $name" "$out"; }
+
+        rm -rf "$build"
         ok
     done
 }
