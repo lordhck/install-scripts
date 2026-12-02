@@ -61,10 +61,12 @@ download() {
         || die "failed to download $1" "$out"
 }
 
-if [[ $# -ne 3 || "$1" != install ]]; then
-    echo "usage: corefs install <profile> <root>" >&2
+if [[ $# -lt 3 || $# -gt 4 || "$1" != install ]]; then
+    echo "usage: corefs install <profile> <root> [mirror]" >&2
     exit 1
 fi
+
+[[ $# -eq 4 ]] && MIRROR="${4%/}"
 
 [[ $EUID -eq 0 ]] || die "must be run as root"
 
