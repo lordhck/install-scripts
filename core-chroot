@@ -45,7 +45,7 @@ mount_system() {
 
     # rslave: unmounting our copies must never reach the host's mounts.
     mount_dir --rbind /dev "$ROOT/dev"
-    mount --make-rslave "$ROOT/dev"
+    mount --make-rslave "$ROOT/dev" || die "failed to make /dev rslave"
 
     mount_dir -t proc proc "$ROOT/proc"
 
@@ -54,7 +54,7 @@ mount_system() {
     mount_dir -t sysfs sysfs "$ROOT/sys"
 
     mount_dir --rbind /run "$ROOT/run"
-    mount --make-rslave "$ROOT/run"
+    mount --make-rslave "$ROOT/run" || die "failed to make /run rslave"
 
     ok "${#MOUNTED[@]} mounts"
 }
@@ -70,7 +70,10 @@ bind_resolv() {
 
     # A bind follows symlinks, and this one could point into the host.
     [[ ! -L "$ROOT/etc/resolv.conf" ]] || die "/etc/resolv.conf in the rootfs is a symlink"
-    [[ -e "$ROOT/etc/resolv.conf" ]] || install -m 644 /dev/null "$ROOT/etc/resolv.conf"
+    if [[ ! -e "$ROOT/etc/resolv.conf" ]]; then
+        install -m 644 /dev/null "$ROOT/etc/resolv.conf" \
+            || die "failed to create /etc/resolv.conf"
+    fi
 
     mount_dir --bind "$src" "$ROOT/etc/resolv.conf"
 
