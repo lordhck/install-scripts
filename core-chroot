@@ -17,6 +17,7 @@ mount_dir() {
 # path goes through ENVIRON because awk -v would decode it.
 # Desktop services briefly open new mounts, so a busy one is detached
 # lazily; either way it's gone from the rootfs.
+# shellcheck disable=SC2317  # called from the EXIT trap
 cleanup() {
     local target mnt
 
@@ -80,17 +81,22 @@ bind_resolv() {
     ok
 }
 
-# Not a login shell: that would read /etc/profile again and drop the
-# (chroot) prompt. The hostname comes from the rootfs, since \h would
-# show the host's.
-enter_shell() {
+run_chroot() {
     local chroot
 
     # env -i clears PATH, and chroot often lives in /usr/sbin.
     chroot="$(command -v chroot)" || die "chroot not found"
 
+    env -i HOME=/root TERM="${TERM:-linux}" "$chroot" "$ROOT" /usr/bin/bash -c "$@"
+}
+
+# Not a login shell: that would read /etc/profile again and drop the
+# (chroot) prompt. The hostname comes from the rootfs, since \h would
+# show the host's. The shell's exit status is just its last command,
+# so it's dropped.
+enter_shell() {
     # shellcheck disable=SC2016  # expanded inside the chroot, not here
-    env -i HOME=/root TERM="${TERM:-linux}" "$chroot" "$ROOT" /usr/bin/bash -c '
+    run_chroot '
         . /etc/profile
         cd
         export PS1="(chroot) \u@$(cat /etc/hostname 2>/dev/null || echo core):\w# "
@@ -98,8 +104,13 @@ enter_shell() {
     ' || true
 }
 
-if [[ $# -ne 1 ]]; then
-    echo "usage: core-chroot <root>" >&2
+run_command() {
+    # shellcheck disable=SC2016  # expanded inside the chroot, not here
+    run_chroot '. /etc/profile; cd; exec "$@"' core-chroot "$@" >&3 3>&-
+}
+
+if [[ $# -lt 1 ]]; then
+    echo "usage: core-chroot <root> [command [args...]]" >&2
     exit 1
 fi
 
@@ -108,19 +119,34 @@ fi
 [[ -d "$1" ]] || die "rootfs not found: $1"
 ROOT="$(cd "$1" && pwd -P)"
 [[ "$ROOT" != "/" ]] || die "invalid rootfs path"
+shift
 
 grep -qx 'ID=core' "$ROOT/etc/os-release" 2>/dev/null || die "$ROOT is not a Core rootfs"
 [[ -x "$ROOT/usr/bin/bash" ]] || die "bash not found in $ROOT"
+
+# With a command, our own output goes to stderr, so the command's
+# stdout can be piped or captured.
+if (($#)); then
+    exec 3>&1 1>&2
+fi
 
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-msg "Entering Core chroot"
+msg "Entering Filesystem (chroot)"
 
 mount_system
 bind_resolv
-enter_shell
 
-msg "Left Core chroot"
+STATUS=0
+if (($#)); then
+    run_command "$@" || STATUS=$?
+else
+    enter_shell
+fi
+
+msg "Leaving filesystem."
+
+exit "$STATUS"
