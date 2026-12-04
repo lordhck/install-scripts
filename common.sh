@@ -1,3 +1,5 @@
+# shellcheck shell=bash
+
 if [[ -t 1 ]]; then
     RED=$'\e[31m' GREEN=$'\e[32m'
     BOLD=$'\e[1m' DIM=$'\e[2m' RESET=$'\e[0m' CR=$'\r'
@@ -7,6 +9,10 @@ fi
 
 STEP=''
 LOG=''
+
+# set -e ends silently on a failure that has no die of its own. Only
+# the main shell reports it: a failed $(...) is reported by its caller.
+trap '[[ $BASHPID == "$$" ]] && die "unexpected error at line $LINENO: $BASH_COMMAND"' ERR
 
 # Does nothing until a tool sets LOG.
 log() {
@@ -41,6 +47,8 @@ ok() {
 die() {
     local title="${STEP:-${1:-}}" line
 
+    # A failing log write must not loop back here through the ERR trap.
+    trap - ERR
     [[ -n "$STEP" ]] || shift
     printf '%s[%sFAIL%s] %s\n' "$CR" "$RED" "$RESET" "$title" >&2
     log "FAIL $title"
