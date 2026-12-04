@@ -102,28 +102,40 @@ fetch_index() {
     ok
 }
 
+# Depth-first, so each package lands in INSTALL after its depends
+# and installs after them. A cycle has no right order; it's only logged.
+visit_package() {
+    local name="$1" line field dep
+    local -a deps=()
+
+    case "${state[$name]:-}" in
+        visited) return 0 ;;
+        active)  log "dependency cycle at $name"; return 0 ;;
+    esac
+    state[$name]=active
+
+    line="$(awk -F'|' -v n="$name" '$1 == n' "$CACHE/INDEX")"
+    [[ -n "$line" ]] || die "package '$name' not found in INDEX"
+
+    IFS='|' read -r _ _ _ _ _ field _ <<< "$line"
+    read -ra deps <<< "$field"
+    for dep in "${deps[@]}"; do
+        visit_package "$dep"
+    done
+
+    state[$name]=visited
+    INSTALL+=("$line")
+}
+
 resolve_packages() {
-    local -a queue=("${PACKAGES[@]}") deps=()
-    local -A seen=()
-    local name line
+    local -A state=()
+    local name
 
     status "Resolving dependencies"
 
     INSTALL=()
-
-    while ((${#queue[@]})); do
-        name="${queue[0]}"
-        queue=("${queue[@]:1}")
-        [[ -n "${seen[$name]:-}" ]] && continue
-        seen[$name]=1
-
-        line="$(awk -F'|' -v n="$name" '$1 == n' "$CACHE/INDEX")"
-        [[ -n "$line" ]] || die "package '$name' not found in INDEX"
-        INSTALL+=("$line")
-
-        IFS='|' read -r _ _ _ _ _ line _ <<< "$line"
-        read -ra deps <<< "$line"
-        queue+=("${deps[@]}")
+    for name in "${PACKAGES[@]}"; do
+        visit_package "$name"
     done
 
     ok "${#INSTALL[@]} packages"
